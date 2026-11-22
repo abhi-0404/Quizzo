@@ -74,3 +74,14 @@ dist-e2e/
 
 # Real exam papers used by the local parser audit test: never commit
 PYQ pdf/
+
+# added 2026-11-22: deps, builds and secrets
+node_modules/
+dist/
+.next/
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+*.pem
+*.key
