@@ -735,6 +735,72 @@ export type Database = {
         }
         Relationships: []
       }
+      degrees: {
+        Row: {
+          created_at: string
+          name: string
+          position: number
+          slug: string
+        }
+        Insert: {
+          created_at?: string
+          name: string
+          position?: number
+          slug: string
+        }
+        Update: {
+          created_at?: string
+          name?: string
+          position?: number
+          slug?: string
+        }
+        Relationships: []
+      }
+      degree_courses: {
+        Row: {
+          code: string | null
+          course_id: string
+          created_at: string
+          degree_slug: string
+          elective: boolean
+          level: Database["public"]["Enums"]["course_level"]
+          position: number
+        }
+        Insert: {
+          code?: string | null
+          course_id: string
+          created_at?: string
+          degree_slug: string
+          elective?: boolean
+          level: Database["public"]["Enums"]["course_level"]
+          position?: number
+        }
+        Update: {
+          code?: string | null
+          course_id?: string
+          created_at?: string
+          degree_slug?: string
+          elective?: boolean
+          level?: Database["public"]["Enums"]["course_level"]
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "degree_courses_course_id_fkey"
+            columns: ["course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "degree_courses_degree_slug_fkey"
+            columns: ["degree_slug"]
+            isOneToOne: false
+            referencedRelation: "degrees"
+            referencedColumns: ["slug"]
+          },
+        ]
+      }
       papers: {
         Row: {
           content_hash: string

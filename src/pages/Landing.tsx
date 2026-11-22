@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 
 import { StackedLogo } from "@/components/StackedLogo";
 import { NavAuthArea } from "@/components/NavAuthArea";
+import { DEGREES } from "@/data/degrees";
 
 // three.js is ~800 KB; load it after first paint instead of blocking the landing page.
 const Logo3D = lazy(() => import("@/components/Logo3D").then((m) => ({ default: m.Logo3D })));
@@ -84,15 +85,10 @@ const Landing = () => {
 
           {/* Degree buttons */}
           <div className="pb-16 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 w-full max-w-7xl">
-            {[
-              { label: "Data Science and Applications", slug: "data-science-and-applications" },
-              { label: "Electronic Systems", slug: "electronic-systems" },
-              { label: "Management and Data Science", slug: "management-and-data-science" },
-              { label: "Aeronautics and Space Technology", slug: "aeronautics-and-space-technology" },
-            ].map((d) => (
+            {DEGREES.map((d) => (
               <Link key={d.slug} to={`/${d.slug}`} className="w-full">
                 <button className="group relative w-full flex items-center justify-between gap-2 px-3 py-4 text-xs xl:text-sm font-medium bg-foreground text-background transition-all duration-200 hover:bg-foreground/90">
-                  <span className="whitespace-nowrap">{d.label}</span>
+                  <span className="whitespace-nowrap">{d.name}</span>
                   <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5" />
                 </button>
               </Link>

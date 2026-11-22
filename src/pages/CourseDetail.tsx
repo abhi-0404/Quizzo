@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { examTypeLabel, listPapersForCourse, type PaperSummary } from "@/lib/pyq-read";
 import { formatDate } from "@/data/schedule";
 import { QuizzoLoader } from "@/components/QuizzoLoader";
+import { degreeName } from "@/data/degrees";
 import {
   Select,
   SelectContent,
@@ -15,13 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-
-const DEGREES: Record<string, string> = {
-  "data-science-and-applications": "Data Science and Applications",
-  "electronic-systems": "Electronic Systems",
-  "management-and-data-science": "Management and Data Science",
-  "aeronautics-and-space-technology": "Aeronautics and Space Technology",
-};
 
 type Term = "All" | "Jan" | "May" | "Sept";
 type Year = string;
@@ -80,7 +74,7 @@ function CourseDetail() {
   const { slug = "", courseSlug = "" } = useParams();
   const { theme, setTheme } = useTheme();
   const [searchParams] = useSearchParams();
-  const degreeName = DEGREES[slug] ?? "Unknown Degree";
+  const degreeTitle = degreeName(slug) ?? "Unknown Degree";
 
   const examFromQuery = searchParams.get("exam") ?? "";
 
@@ -146,7 +140,7 @@ function CourseDetail() {
             className="group inline-flex items-center gap-1.5 text-[12.5px] text-muted-foreground hover:text-foreground transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
-            Back to {degreeName}
+            Back to {degreeTitle}
           </Link>
 
           {/* Title block */}

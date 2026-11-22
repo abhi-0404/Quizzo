@@ -3,6 +3,7 @@ import type { QuestionAsset } from "@/data/questions";
 import type { ExamQuestion } from "@/data/preview-paper";
 import type { Database } from "@/integrations/supabase/types";
 import { figureUrl } from "./pyq-publish";
+import { DATA_SCIENCE_SLUG } from "@/data/degrees";
 import type { AnswerStatus, Response } from "./grade";
 
 // Grading happens in the database (`submit_attempt`); ./grade is the reference
@@ -49,14 +50,12 @@ const emptyCounts = (): Record<ExamType, CourseCounts> => ({
  * `question_count` is denormalised onto `papers` at publish time precisely so
  * this stays two queries rather than a count per course.
  */
-export async function listCourses(): Promise<CourseSummary[]> {
-  const [{ data: courses }, { data: papers }] = await Promise.all([
-    supabase.from("courses").select("id, name, slug, level").order("name"),
-    supabase
-      .from("papers")
-      .select("course_id, question_count, sittings!inner(exam_type)")
-      .eq("published", true),
-  ]);
+/** Published paper and question counts per course, split by exam type. */
+async function paperTally(): Promise<Map<string, Record<ExamType, CourseCounts>>> {
+  const { data: papers } = await supabase
+    .from("papers")
+    .select("course_id, question_count, sittings!inner(exam_type)")
+    .eq("published", true);
 
   const tally = new Map<string, Record<ExamType, CourseCounts>>();
   for (const row of (papers ?? []) as unknown as {
@@ -70,15 +69,75 @@ export async function listCourses(): Promise<CourseSummary[]> {
     bucket.questions += row.question_count ?? 0;
     tally.set(row.course_id, forCourse);
   }
+  return tally;
+}
 
-  return (courses ?? []).map((c) => {
-    const byExamType = tally.get(c.id) ?? emptyCounts();
-    const all = Object.values(byExamType);
+function summarise(
+  c: { id: string; name: string; slug: string; level: CourseLevel },
+  tally: Map<string, Record<ExamType, CourseCounts>>
+): CourseSummary {
+  const byExamType = tally.get(c.id) ?? emptyCounts();
+  const all = Object.values(byExamType);
+  return {
+    ...c,
+    byExamType,
+    paperCount: all.reduce((n, b) => n + b.papers, 0),
+    questionCount: all.reduce((n, b) => n + b.questions, 0),
+  };
+}
+
+export async function listCourses(): Promise<CourseSummary[]> {
+  const [{ data: courses }, tally] = await Promise.all([
+    supabase.from("courses").select("id, name, slug, level").order("name"),
+    paperTally(),
+  ]);
+  return (courses ?? []).map((c) => summarise(c, tally));
+}
+
+export interface DegreeCourse extends CourseSummary {
+  /** Official code as this degree lists it, e.g. "BSCS2001" or "EE1101". */
+  code: string | null;
+  elective: boolean;
+}
+
+/**
+ * The courses one degree lists, in the official page's order, with the level
+ * that degree gives them (Python is Foundation in Data Science but Diploma in
+ * Electronic Systems). Courses with no papers yet are included.
+ *
+ * Until the `degree_courses` migration is applied to a database the table is
+ * missing; Data Science then falls back to every course, which is what the
+ * browser showed before.
+ */
+export async function listDegreeCourses(degreeSlug: string): Promise<DegreeCourse[]> {
+  const [{ data: links, error }, tally] = await Promise.all([
+    supabase
+      .from("degree_courses")
+      .select("level, code, elective, position, courses!inner(id, name, slug)")
+      .eq("degree_slug", degreeSlug)
+      .order("position"),
+    paperTally(),
+  ]);
+
+  if (error) {
+    // Only a database without the table falls back; any other failure is a
+    // real error the page should show.
+    const missingTable = error.code === "PGRST205" || error.code === "42P01";
+    if (!missingTable) throw error;
+    if (degreeSlug !== DATA_SCIENCE_SLUG) return [];
+    const { data: courses } = await supabase
+      .from("courses")
+      .select("id, name, slug, level")
+      .order("name");
+    return (courses ?? []).map((c) => ({ ...summarise(c, tally), code: null, elective: false }));
+  }
+
+  return (links ?? []).map((l) => {
+    const course = l.courses as unknown as { id: string; name: string; slug: string };
     return {
-      ...c,
-      byExamType,
-      paperCount: all.reduce((n, b) => n + b.papers, 0),
-      questionCount: all.reduce((n, b) => n + b.questions, 0),
+      ...summarise({ ...course, level: l.level }, tally),
+      code: l.code,
+      elective: l.elective,
     };
   });
 }

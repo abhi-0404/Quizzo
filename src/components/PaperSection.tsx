@@ -19,6 +19,7 @@ import { QuestionBlock } from "@/components/QuestionBlock";
 import { storePreviewPaper, toExamQuestions, durationToMinutes } from "@/data/preview-paper";
 import { slugify } from "@/lib/utils";
 import { publishAuthoredPaper, type CourseLevel } from "@/lib/pyq-publish";
+import { degreeSlugForLabel } from "@/data/degrees";
 import { LEVELS, SUBJECTS, EXAM_TYPE_BY_LABEL } from "@/pages/paper-builder-taxonomy";
 import { selectClass, textInputClass, primaryBtnClass, secondaryBtnClass } from "@/pages/paper-builder-styles";
 
@@ -477,7 +478,7 @@ export function PaperSection({
       questions: examQuestions,
     });
     const params = new URLSearchParams({ mode, exam: universal.exam, preview: "1" });
-    navigate(`/${slugify(universal.degree)}/${slugify(subject)}/exam?${params}`);
+    navigate(`/${degreeSlugForLabel(universal.degree)}/${slugify(subject)}/exam?${params}`);
   };
 
   const publishPaper = async () => {
@@ -506,6 +507,7 @@ export function PaperSection({
       await publishAuthoredPaper({
         subject,
         level: level.toLowerCase() as CourseLevel,
+        degreeSlug: degreeSlugForLabel(universal.degree),
         examDate: universal.examDate,
         examType: EXAM_TYPE_BY_LABEL[universal.exam] ?? "quiz_1",
         term: universal.term,

@@ -28,6 +28,7 @@ function tableApi(table: string) {
   api.select = () => api;
   api.eq = () => api;
   api.in = () => api;
+  api.ilike = () => api;
   api.order = () => api;
   api.limit = () => api;
 
@@ -70,8 +71,12 @@ function tableApi(table: string) {
   api.maybeSingle = api.single;
 
   // A bare await on the builder (update/delete) resolves to no error.
+  // `courses` is awaited bare only to read levels for degree listing.
   (api as { then: unknown }).then = (resolve: (v: unknown) => unknown) =>
-    resolve({ data: null, error: null });
+    resolve({
+      data: table === "courses" ? [{ id: "course-1", level: "degree" }] : null,
+      error: null,
+    });
 
   void self;
   return api;
@@ -292,6 +297,22 @@ describe("publishSitting", () => {
   });
 });
 
+describe("publishSitting degree listing", () => {
+  it("lists every published course under Data Science unless told otherwise", async () => {
+    await publishSitting({
+      sitting: sittingWith([mcq("one")]),
+      examType: "end_term",
+      courseByHeading: new Map([["ai", "course-1"]]),
+      selected: new Set(["ai"]),
+    });
+    const link = recorded.find((r) => r.table === "degree_courses" && r.op === "upsert");
+    expect(link?.payload).toEqual([
+      { degree_slug: "data-science-and-applications", course_id: "course-1", level: "degree", position: 1000 },
+    ]);
+    expect(link?.options).toMatchObject({ ignoreDuplicates: true });
+  });
+});
+
 describe("publishAuthoredPaper", () => {
   it("writes the admin's typed exam code, and defaults to blank when none was given", async () => {
     await publishAuthoredPaper({
@@ -343,5 +364,33 @@ describe("publishAuthoredPaper", () => {
     });
     const withoutSlot = recorded.find((r) => r.table === "papers" && r.op === "upsert");
     expect((withoutSlot?.payload as { slot: string }).slot).toBe("fn");
+  });
+
+  it("lists the course under the degree the admin picked, keeping an existing listing", async () => {
+    await publishAuthoredPaper({
+      subject: "Signals and Systems",
+      level: "diploma",
+      degreeSlug: "electronic-systems",
+      examDate: "2025-08-31",
+      examType: "quiz_1",
+      term: "May Term",
+      questions: [mcq("one")],
+    });
+    const link = recorded.find((r) => r.table === "degree_courses" && r.op === "upsert");
+    expect(link?.payload).toMatchObject({ degree_slug: "electronic-systems", level: "diploma" });
+    expect(link?.options).toMatchObject({ onConflict: "degree_slug,course_id", ignoreDuplicates: true });
+  });
+
+  it("lists the course under Data Science when no degree is given", async () => {
+    await publishAuthoredPaper({
+      subject: "AI",
+      level: "degree",
+      examDate: "2025-08-31",
+      examType: "quiz_1",
+      term: "May Term",
+      questions: [mcq("one")],
+    });
+    const link = recorded.find((r) => r.table === "degree_courses" && r.op === "upsert");
+    expect(link?.payload).toMatchObject({ degree_slug: "data-science-and-applications" });
   });
 });

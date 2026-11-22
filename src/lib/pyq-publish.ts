@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Question, QuestionAsset } from "@/data/questions";
 import type { Database } from "@/integrations/supabase/types";
+import { DATA_SCIENCE_SLUG } from "@/data/degrees";
 import {
   countOfPaper,
   courseSlug,
@@ -93,7 +94,8 @@ export async function mapHeadingToCourse(heading: string, courseId: string): Pro
 export async function createCourseForHeading(
   heading: string,
   name: string,
-  level: CourseLevel
+  level: CourseLevel,
+  degreeSlug: string = DATA_SCIENCE_SLUG
 ): Promise<CourseRow> {
   const { data, error } = await supabase
     .from("courses")
@@ -102,7 +104,48 @@ export async function createCourseForHeading(
     .single();
   if (error) throw error;
   await mapHeadingToCourse(heading, data.id);
+  await linkCourseToDegree(data.id, degreeSlug, level);
   return data;
+}
+
+/**
+ * List a course under a degree so the degree browser shows it. A course that
+ * is already listed keeps its official level, code and position.
+ *
+ * Best effort: a database that predates the `degree_courses` migration still
+ * publishes, the course just stays out of the browser until it is linked.
+ */
+export async function linkCourseToDegree(
+  courseId: string,
+  degreeSlug: string,
+  level: CourseLevel
+): Promise<void> {
+  const { error } = await supabase
+    .from("degree_courses")
+    .upsert(
+      { degree_slug: degreeSlug, course_id: courseId, level, position: 1000 },
+      { onConflict: "degree_slug,course_id", ignoreDuplicates: true }
+    );
+  if (error) console.warn("Could not list the course under its degree:", error.message);
+}
+
+/**
+ * `linkCourseToDegree` for several courses, each at its own course level.
+ * Courses already listed under the degree are left as they are.
+ */
+export async function linkCoursesToDegree(courseIds: string[], degreeSlug: string): Promise<void> {
+  const ids = [...new Set(courseIds)];
+  if (ids.length === 0) return;
+  const { data: rows, error: selErr } = await supabase
+    .from("courses")
+    .select("id, level")
+    .in("id", ids);
+  if (selErr || !rows?.length) return;
+  const { error } = await supabase.from("degree_courses").upsert(
+    rows.map((c) => ({ degree_slug: degreeSlug, course_id: c.id, level: c.level, position: 1000 })),
+    { onConflict: "degree_slug,course_id", ignoreDuplicates: true }
+  );
+  if (error) console.warn("Could not list the courses under their degree:", error.message);
 }
 
 /* ── Sitting ──────────────────────────────────────────────────────────────── */
@@ -164,6 +207,8 @@ export interface PublishParams {
   courseByHeading: Map<string, string>;
   /** Only these headings are published; anything else is skipped. */
   selected: Set<string>;
+  /** Degree that lists the published courses; defaults to Data Science. */
+  degreeSlug?: string;
   onProgress?: (done: number, total: number, label: string) => void;
 }
 
@@ -205,6 +250,13 @@ export async function publishSitting(params: PublishParams): Promise<PublishResu
     if (error) throw error;
     result.publishedCourses++;
   }
+
+  // A paper for a course no degree lists yet (an old seed row, or one mapped
+  // by hand during review) would be published but invisible in the browser.
+  const published = wanted
+    .map((p) => courseByHeading.get(p.normalisedHeading))
+    .filter((id): id is string => Boolean(id));
+  await linkCoursesToDegree(published, params.degreeSlug ?? DATA_SCIENCE_SLUG);
 
   onProgress?.(wanted.length, wanted.length, "done");
   return result;
@@ -372,7 +424,22 @@ export async function writeQuestions(paperId: string, questions: Question[]): Pr
  * an alias for — the admin picked an exact name from a fixed list — so a new
  * course here is `confirmed: true` immediately.
  */
-export async function resolveCourseBySubject(name: string, level: CourseLevel): Promise<string> {
+export async function resolveCourseBySubject(
+  name: string,
+  level: CourseLevel,
+  degreeSlug: string = DATA_SCIENCE_SLUG
+): Promise<string> {
+  // The degree's own course of that name wins: Management's "Corporate
+  // Finance" is a different course from Data Science's, with its own slug.
+  const { data: listed } = await supabase
+    .from("degree_courses")
+    .select("course_id, courses!inner(name)")
+    .eq("degree_slug", degreeSlug)
+    .ilike("courses.name", name)
+    .limit(1)
+    .maybeSingle();
+  if (listed?.course_id) return listed.course_id;
+
   const slug = courseSlug(name);
   const { data: existing, error: selErr } = await supabase
     .from("courses")
@@ -380,20 +447,26 @@ export async function resolveCourseBySubject(name: string, level: CourseLevel): 
     .eq("slug", slug)
     .maybeSingle();
   if (selErr) throw selErr;
-  if (existing) return existing.id;
 
-  const { data, error } = await supabase
-    .from("courses")
-    .insert({ name, slug, level, confirmed: true })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id;
+  let courseId = existing?.id;
+  if (!courseId) {
+    const { data, error } = await supabase
+      .from("courses")
+      .insert({ name, slug, level, confirmed: true })
+      .select("id")
+      .single();
+    if (error) throw error;
+    courseId = data.id;
+  }
+  await linkCourseToDegree(courseId, degreeSlug, level);
+  return courseId;
 }
 
 export interface PublishAuthoredParams {
   subject: string;
   level: CourseLevel;
+  /** Degree the paper is listed under; defaults to Data Science. */
+  degreeSlug?: string;
   examDate: string;
   examType: ExamType;
   /** The admin's own Term selection from the Academic Context section. */
@@ -432,9 +505,9 @@ export function publishAuthoredPaper(params: PublishAuthoredParams): Promise<str
 }
 
 async function publishAuthoredPaperNow(params: PublishAuthoredParams): Promise<string> {
-  const { subject, level, examDate, examType, term, examCode = "", slot = "fn", questions } = params;
+  const { subject, level, degreeSlug, examDate, examType, term, examCode = "", slot = "fn", questions } = params;
 
-  const courseId = await resolveCourseBySubject(subject, level);
+  const courseId = await resolveCourseBySubject(subject, level, degreeSlug);
   const sittingId = await upsertSitting(examDate, examType, term);
   const duration = durationForExamType(examType);
   const contentHash = hashCoursePaper(questions);

@@ -1,20 +1,14 @@
 import { Link, useParams } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { listCourses, type CourseSummary } from "@/lib/pyq-read";
+import { listDegreeCourses, type CourseSummary } from "@/lib/pyq-read";
+import { degreeName } from "@/data/degrees";
 import { iconForCourse } from "@/data/course-icons";
 
 import { ArrowLeft, ArrowRight, Moon, Sun } from "lucide-react";
 import { useTheme } from "@/hooks/use-theme-transition";
 import { StackedLogo } from "@/components/StackedLogo";
 import { NavAuthArea } from "@/components/NavAuthArea";
-
-const DEGREES: Record<string, string> = {
-  "data-science-and-applications": "Data Science and Applications",
-  "electronic-systems": "Electronic Systems",
-  "management-and-data-science": "Management and Data Science",
-  "aeronautics-and-space-technology": "Aeronautics and Space Technology",
-};
 
 type Level = "Foundation" | "Diploma" | "Degree";
 type Exam = "Quiz 1" | "Quiz 2" | "End Term";
@@ -66,28 +60,26 @@ function Segmented<T extends string>(props: {
 const Degree = () => {
   const { slug = "" } = useParams();
   const { theme, setTheme } = useTheme();
-  const name = DEGREES[slug] ?? "Unknown Degree";
+  const name = degreeName(slug);
 
   const [level, setLevel] = useState<Level>("Foundation");
   const [exam, setExam] = useState<Exam>("Quiz 1");
 
-  const isDS = slug === "data-science-and-applications";
-
-  const { data: courses = [], isLoading } = useQuery({
-    queryKey: ["courses"],
-    queryFn: listCourses,
+  const { data: courses = [], isLoading, isError } = useQuery({
+    queryKey: ["degree-courses", slug],
+    queryFn: () => listDegreeCourses(slug),
+    enabled: Boolean(name),
   });
 
-  // Only courses that actually have a paper for the selected exam are shown:
-  // the filter used to be decorative, driven by a hash of the course name.
+  // Every course the degree lists at this level, in the official order, so a
+  // student can see what exists even before its papers are added. Courses
+  // with a paper for the selected exam can be opened; the rest say so.
   const examKey = EXAM_KEY[exam];
-  const filtered = useMemo(
-    () =>
-      courses.filter(
-        (c) => c.level === LEVEL_KEY[level] && c.byExamType[examKey].papers > 0
-      ),
-    [courses, level, examKey]
+  const atLevel = useMemo(
+    () => courses.filter((c) => c.level === LEVEL_KEY[level]),
+    [courses, level]
   );
+  const withPapers = atLevel.filter((c) => c.byExamType[examKey].papers > 0).length;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -125,78 +117,119 @@ const Degree = () => {
 
           {/* Title */}
           <h1 className="mt-6 text-[clamp(1.8rem,3.6vw,2.75rem)] font-[500] leading-[1.08] tracking-[-0.035em] text-foreground">
-            {name}
+            {name ?? "Unknown degree"}
           </h1>
           <p className="mt-3 text-[13.5px] text-muted-foreground max-w-[560px]">
             Browse courses, pick a paper set, and practice against the real exam pattern.
           </p>
 
-          {isDS ? (
+          {!name ? (
+            <p className="mt-10 text-[13.5px] text-muted-foreground">
+              There is no degree at this address.{" "}
+              <Link to="/" className="underline underline-offset-4 hover:text-foreground">
+                Pick a degree
+              </Link>
+              .
+            </p>
+          ) : (
             <>
               {/* Toggles */}
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Segmented<Level> options={LEVELS} value={level} onChange={setLevel} />
                 <Segmented<Exam> options={EXAMS} value={exam} onChange={setExam} />
               </div>
-              <p className="mt-3 text-[12.5px] text-muted-foreground">
-                Showing {level} courses with {exam} papers
-              </p>
+              {!isLoading && atLevel.length > 0 && (
+                <p className="mt-3 text-[12.5px] text-muted-foreground">
+                  {withPapers} of {atLevel.length} {level} course{atLevel.length === 1 ? "" : "s"} have{" "}
+                  {exam} papers
+                </p>
+              )}
 
               {isLoading && (
                 <p className="mt-10 text-[13.5px] text-muted-foreground">Loading courses…</p>
               )}
-              {!isLoading && filtered.length === 0 && (
+              {!isLoading && isError && (
                 <p className="mt-10 text-[13.5px] text-muted-foreground">
-                  No {exam} papers have been published for {level} level yet.
+                  Courses could not be loaded. Check your connection and try again.
+                </p>
+              )}
+              {!isLoading && !isError && atLevel.length === 0 && (
+                <p className="mt-10 text-[13.5px] text-muted-foreground">
+                  No {level} courses are listed for this degree yet.
                 </p>
               )}
 
               {/* Grid */}
               <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filtered.map((c) => {
+                {atLevel.map((c) => {
                   const Icon = iconForCourse(c.slug);
                   const { papers, questions } = c.byExamType[examKey];
+                  const available = papers > 0;
                   return (
                     <div
                       key={c.id}
-                      className="group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors hover:bg-secondary hover:border-foreground/20"
+                      className={
+                        "group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors " +
+                        (available ? "hover:bg-secondary hover:border-foreground/20" : "")
+                      }
                     >
-                      <div className="flex items-start justify-between">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground group-hover:text-foreground transition-colors">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground group-hover:text-foreground transition-colors">
                           <Icon className="h-4 w-4" />
                         </div>
-                        <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-medium tracking-[0.08em] uppercase text-muted-foreground">
-                          {level}
-                        </span>
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {c.elective && (
+                            <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-medium tracking-[0.08em] uppercase text-muted-foreground">
+                              Elective
+                            </span>
+                          )}
+                          <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[10px] font-medium tracking-[0.08em] uppercase text-muted-foreground">
+                            {c.code ?? level}
+                          </span>
+                        </div>
                       </div>
 
                       <h3 className="mt-5 text-[15px] font-semibold leading-snug text-foreground">
                         {c.name}
                       </h3>
 
-                      <div className="mt-2 flex items-center gap-3 text-[12px] text-muted-foreground">
-                        <span>{papers} Paper{papers === 1 ? "" : "s"} Available</span>
-                        <span className="h-1 w-1 rounded-full bg-border" />
-                        <span>{questions} Total Questions</span>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+                        {available ? (
+                          <>
+                            <span>{papers} Paper{papers === 1 ? "" : "s"} Available</span>
+                            <span className="h-1 w-1 rounded-full bg-border" />
+                            <span>{questions} Total Questions</span>
+                          </>
+                        ) : (
+                          <span>No {exam} papers yet</span>
+                        )}
                       </div>
 
-                      <div className="mt-5 pt-4 border-t border-border">
-                        <Link
-                          to={`/${slug}/${c.slug}?exam=${encodeURIComponent(exam)}`}
-                          className="group/btn inline-flex w-full items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-[12.5px] text-foreground transition-colors hover:bg-muted hover:border-foreground/30"
-                        >
-                          Select Paper
-                          <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover/btn:translate-x-0.5" />
-                        </Link>
+                      <div className="mt-auto pt-5">
+                        <div className="pt-4 border-t border-border">
+                          {available ? (
+                            <Link
+                              to={`/${slug}/${c.slug}?exam=${encodeURIComponent(exam)}`}
+                              className="group/btn inline-flex w-full min-h-[44px] items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-[12.5px] text-foreground transition-colors hover:bg-muted hover:border-foreground/30"
+                            >
+                              Select Paper
+                              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover/btn:translate-x-0.5" />
+                            </Link>
+                          ) : (
+                            <span
+                              aria-disabled="true"
+                              className="inline-flex w-full min-h-[44px] items-center rounded-md border border-dashed border-border px-3 py-2 text-[12.5px] text-muted-foreground"
+                            >
+                              Papers coming soon
+                            </span>
+                          )}
+                        </div>
                       </div>
-
                     </div>
                   );
                 })}
               </div>
             </>
-          ) : (
-            <p className="mt-10 text-[13.5px] text-muted-foreground">Course catalog coming soon.</p>
           )}
         </div>
       </section>
